@@ -6,7 +6,19 @@ import { useNavigate } from "react-router-dom";
 import { FaArrowLeft } from "react-icons/fa";
 import confetti from "canvas-confetti";
 import logoImg from "../assets/logo.png";
+import RuletaDrum from "../components/RuletaDrum";
 import "./RuletaPage.css";
+
+type ViewMode = "wheel" | "list";
+const VIEW_MODE_KEY = "ruleta_view_mode";
+
+function loadViewMode(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === "list" ? "list" : "wheel";
+  } catch {
+    return "wheel";
+  }
+}
 
 const COLORS = [
   "#f44336", "#e91e63", "#9c27b0", "#673ab7", "#3f51b5",
@@ -101,6 +113,16 @@ export default function RuletaPage() {
   const [activeRaffleData, setActiveRaffleData] = useState<any | null>(null);
   const [saving, setSaving] = useState(false);
   const [numberOfPrizes, setNumberOfPrizes] = useState(3);
+  const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
+
+  const changeViewMode = (mode: ViewMode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {
+      /* sin storage: queda solo en memoria */
+    }
+  };
 
   const wheelRef = useRef<HTMLDivElement>(null);
   const lastTickAngle = useRef<number>(0);
@@ -193,6 +215,13 @@ export default function RuletaPage() {
   const unselectedParticipants = useMemo(() => {
     return participants.filter(p => !sessionWinners.some(w => w.id === p.id));
   }, [participants, sessionWinners]);
+
+  // Número fijo de cada participante en la lista (orden de carga), para la vista lista
+  const participantNumbers = useMemo(() => {
+    const map = new Map<string, number>();
+    participants.forEach((p, i) => map.set(p.id, i + 1));
+    return map;
+  }, [participants]);
 
 
 
@@ -347,6 +376,23 @@ export default function RuletaPage() {
       )}
 
       <div className="ruleta-container">
+        <div className="ruleta-view-toggle">
+          <button
+            className={viewMode === "wheel" ? "active" : ""}
+            onClick={() => changeViewMode("wheel")}
+            disabled={spinning}
+          >
+            Ruleta
+          </button>
+          <button
+            className={viewMode === "list" ? "active" : ""}
+            onClick={() => changeViewMode("list")}
+            disabled={spinning}
+          >
+            Lista
+          </button>
+        </div>
+
         <div className="ruleta-header">
           <h1>{activeRaffleData?.name || "Sorteo de la semana"}</h1>
           {activeRaffleData?.drawDate && (
@@ -354,6 +400,32 @@ export default function RuletaPage() {
           )}
         </div>
 
+        {/* Mismos tipos de nodo en ambas vistas: la ruleta no se desmonta al cambiar */}
+        <div className={viewMode === "list" ? "ruleta-list-layout" : "ruleta-wheel-layout"}>
+        {viewMode === "list" && (
+          <div className="ruleta-list-main">
+            <RuletaDrum
+              wheelRef={wheelRef}
+              slices={slices}
+              colors={COLORS}
+              getNumber={p => participantNumbers.get(p.id) ?? 0}
+              snap={isSuperAdmin && !spinning}
+              highlight={!spinning && !!winner}
+            />
+            {isSuperAdmin && (
+              <button
+                className="ruleta-list-spin-btn"
+                onClick={handleSpin}
+                disabled={spinning || unselectedParticipants.length === 0}
+              >
+                <img src={logoImg} alt="" />
+                {spinning ? "Girando..." : "Girar"}
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className={viewMode === "list" ? "ruleta-mini-slot" : "ruleta-wheel-slot"}>
         <div className="ruleta-wheel-wrapper">
           <div className="ruleta-flapper"></div>
 
@@ -445,6 +517,8 @@ export default function RuletaPage() {
               </div>
             )}
           </div>
+        </div>
+        </div>
         </div>
 
         {winner && (
