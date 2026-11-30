@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FaUser, FaMapMarkerAlt, FaPhone, FaCreditCard, FaEdit, FaCopy, FaTimes, FaCheck, FaPrint, FaMotorcycle, FaPaperPlane } from 'react-icons/fa';
+import { FaUser, FaMapMarkerAlt, FaPhone, FaCreditCard, FaEdit, FaTimes, FaCheck, FaPrint, FaMotorcycle, FaPaperPlane } from 'react-icons/fa';
 import { generateOrderMessage, generateOrderMessageShort, buildWhatsAppSendLink } from "../utils/orderMessage";
 import { db } from "../firebase/firebaseConfig";
 import { doc, updateDoc } from "firebase/firestore";
@@ -278,22 +278,11 @@ export default function OrderDetailsExpanded({ order, onClose, onEdit, onSourceC
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         const msg = generateOrderMessage(order);
-                                        navigator.clipboard.writeText(msg);
-                                        showToast("Mensaje copiado");
-                                    }}
-                                    title="Copiar resumen"
-                                    className="copy-btn-inline"
-                                >
-                                    <FaCopy />
-                                </button>
-                                <button
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        window.open(buildWhatsAppSendLink(order, generateOrderMessage(order)), '_blank', 'noopener,noreferrer');
+                                        navigator.clipboard?.writeText(msg).catch(() => {});
+                                        window.open(buildWhatsAppSendLink(order, msg), '_blank', 'noopener,noreferrer');
                                     }}
                                     title="Enviar resumen por WhatsApp"
                                     className="copy-btn-inline"
-                                    style={{ color: '#25D366' }}
                                 >
                                     <FaPaperPlane />
                                 </button>
@@ -301,14 +290,14 @@ export default function OrderDetailsExpanded({ order, onClose, onEdit, onSourceC
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         const msg = generateOrderMessageShort(order);
-                                        navigator.clipboard.writeText(msg);
-                                        showToast("Datos copiados al portapapeles");
+                                        navigator.clipboard?.writeText(msg).catch(() => {});
+                                        window.open(buildWhatsAppSendLink(order, msg), '_blank', 'noopener,noreferrer');
                                     }}
-                                    title="Copiar datos de transferencia"
+                                    title="Enviar datos de transferencia por WhatsApp"
                                     className="copy-btn-inline"
                                     style={{ color: '#25D366' }}
                                 >
-                                    <FaCopy />
+                                    <FaPaperPlane />
                                 </button>
                             </div>
 

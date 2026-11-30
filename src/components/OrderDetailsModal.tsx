@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FaCalendarAlt, FaUser, FaMapMarkerAlt, FaPhone, FaCreditCard, FaEdit, FaCopy, FaTimes, FaCheck, FaPaperPlane } from 'react-icons/fa';
+import { FaCalendarAlt, FaUser, FaMapMarkerAlt, FaPhone, FaCreditCard, FaEdit, FaTimes, FaCheck, FaPaperPlane } from 'react-icons/fa';
 import { generateOrderMessage, generateOrderMessageShort, buildWhatsAppSendLink } from "../utils/orderMessage";
 import { mapsLinkForAddress } from '../utils/mapsLink';
 
@@ -109,33 +109,26 @@ const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onClose, o
                             <button
                                 onClick={() => {
                                     const msg = generateOrderMessage(order);
-                                    navigator.clipboard.writeText(msg);
+                                    navigator.clipboard?.writeText(msg).catch(() => {});
                                     showToast("Mensaje copiado");
-                                }}
-                                title="Copiar resumen"
-                                style={{ marginLeft: '10px', background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280' }}
-                            >
-                                <FaCopy />
-                            </button>
-                            <button
-                                onClick={() => {
-                                    window.open(buildWhatsAppSendLink(order, generateOrderMessage(order)), '_blank', 'noopener,noreferrer');
+                                    window.open(buildWhatsAppSendLink(order, msg), '_blank', 'noopener,noreferrer');
                                 }}
                                 title="Enviar resumen por WhatsApp"
-                                style={{ marginLeft: '10px', background: 'none', border: 'none', cursor: 'pointer', color: '#25D366' }}
+                                style={{ marginLeft: '10px', background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280' }}
                             >
                                 <FaPaperPlane />
                             </button>
                             <button
                                 onClick={() => {
                                     const msg = generateOrderMessageShort(order);
-                                    navigator.clipboard.writeText(msg);
-                                    showToast("Datos copiados");
+                                    navigator.clipboard?.writeText(msg).catch(() => {});
+                                    showToast("Mensaje copiado");
+                                    window.open(buildWhatsAppSendLink(order, msg), '_blank', 'noopener,noreferrer');
                                 }}
-                                title="Copiar datos de transferencia"
+                                title="Enviar datos de transferencia por WhatsApp"
                                 style={{ marginLeft: '10px', background: 'none', border: 'none', cursor: 'pointer', color: '#25D366' }}
                             >
-                                <FaCopy />
+                                <FaPaperPlane />
                             </button>
                         </div>
                         <div className="info-row"><FaCreditCard className="icon-muted" /> {order.cliente.metodoPago}</div>
