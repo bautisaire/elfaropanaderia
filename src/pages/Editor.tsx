@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, type ReactNode, type FormEvent } from "react";
 import "./Editor.css";
-import { auth, googleProvider, db } from "../firebase/firebaseConfig";
+import { auth, googleProvider, db, redirectDiag } from "../firebase/firebaseConfig";
 import { collection, query, onSnapshot, doc } from "firebase/firestore";
 import { signInWithRedirect, getRedirectResult, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, User } from "firebase/auth";
 import { useNavigate, useLocation, Routes, Route, Navigate } from "react-router-dom";
@@ -40,6 +40,7 @@ interface NavGroup {
   items: NavItem[];
 }
 
+const GOOGLE_REDIRECT_FLAG = "elfaro:googleRedirectAt";
 const ADMIN_EMAILS = (import.meta.env.VITE_ADMIN_EMAIL || "").split(",").map((e: string) => e.trim());
 
 export default function Editor() {
@@ -94,11 +95,30 @@ export default function Editor() {
   // Al volver de Google por redirección: si Firebase no pudo completar el login, antes no se
   // veía nada (quedaba el login otra vez). Mostramos el código para poder diagnosticarlo.
   useEffect(() => {
-    getRedirectResult(auth).catch((error) => {
-      const code = (error as { code?: string })?.code || "desconocido";
-      console.error("Error al volver de Google:", error);
-      setMessage(`Google no pudo completar el inicio de sesión (${code}). Probá entrar con email.`);
-    });
+    // Marca puesta en handleLogin justo antes de irse a Google: así sabemos que esta carga
+    // es la vuelta, aunque Firebase no haya recibido nada.
+    let startedAt = 0;
+    try {
+      startedAt = Number(localStorage.getItem(GOOGLE_REDIRECT_FLAG) || 0);
+      localStorage.removeItem(GOOGLE_REDIRECT_FLAG);
+    } catch { /* sin localStorage */ }
+    const cameBack = startedAt > 0 && Date.now() - startedAt < 15 * 60 * 1000;
+    let referrerPath = "";
+    try { referrerPath = document.referrer ? new URL(document.referrer).host + new URL(document.referrer).pathname : "ninguno"; } catch { referrerPath = "?"; }
+
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!cameBack || result) return;
+        await auth.authStateReady();
+        if (auth.currentUser) return;
+        const secs = Math.round((Date.now() - startedAt) / 1000);
+        setMessage(`Volviste de Google pero no llegó la sesión. Probá entrar con email. (diag: ss=${redirectDiag}; ref=${referrerPath}; ${secs}s)`);
+      })
+      .catch((error) => {
+        const code = (error as { code?: string })?.code || "desconocido";
+        console.error("Error al volver de Google:", error);
+        setMessage(`Google no pudo completar el inicio de sesión (${code}). Probá entrar con email. (diag: ss=${redirectDiag}; ref=${referrerPath})`);
+      });
   }, []);
 
   useEffect(() => {
@@ -176,8 +196,10 @@ export default function Editor() {
     // en la app web del iPhone Google se abre en un Safari aparte que no puede devolverle la
     // sesión a la app y la ventana queda colgada. Para ese caso está el login con email.
     try {
+      try { localStorage.setItem(GOOGLE_REDIRECT_FLAG, String(Date.now())); } catch { /* sin localStorage */ }
       await signInWithRedirect(auth, googleProvider);
     } catch (error) {
+      try { localStorage.removeItem(GOOGLE_REDIRECT_FLAG); } catch { /* sin localStorage */ }
       console.error("Error login:", error);
       setMessage("Error al iniciar sesión con Google");
     }

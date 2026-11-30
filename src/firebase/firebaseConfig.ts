@@ -45,6 +45,15 @@ const db = initializeFirestore(app, {
   // colgadas varios segundos esperando el canal de streaming por defecto.
   experimentalAutoDetectLongPolling: true
 });
+// Diagnóstico del login de Google por redirección (iPhone): foto de lo que Firebase dejó en
+// sessionStorage antes de irse a Google, tomada antes de que getAuth lo consuma.
+let redirectDiag = "";
+try {
+  const keys = Object.keys(window.sessionStorage).filter(k => k.startsWith("firebase:"));
+  redirectDiag = keys.map(k => k.split(":")[1]).join(",") || "vacio";
+} catch {
+  redirectDiag = "sin-sessionStorage";
+}
 const auth = getAuth(app);
 const storage = getStorage(app);
 const functions = getFunctions(app);
@@ -62,4 +71,4 @@ const googleProvider = new GoogleAuthProvider();
 const facebookProvider = new FacebookAuthProvider();
 
 
-export { app, analytics, db, auth, googleProvider, facebookProvider, storage, messaging, functions };
+export { app, analytics, db, auth, redirectDiag,googleProvider, facebookProvider, storage, messaging, functions };
