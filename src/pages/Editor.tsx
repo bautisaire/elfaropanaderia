@@ -1,8 +1,8 @@
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, useRef, type ReactNode, type FormEvent } from "react";
 import "./Editor.css";
 import { auth, googleProvider, db } from "../firebase/firebaseConfig";
 import { collection, query, onSnapshot, doc } from "firebase/firestore";
-import { signInWithRedirect, signInWithPopup, signOut, onAuthStateChanged, User } from "firebase/auth";
+import { signInWithRedirect, getRedirectResult, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, User } from "firebase/auth";
 import { useNavigate, useLocation, Routes, Route, Navigate } from "react-router-dom";
 import { FaHome, FaSignOutAlt, FaStore, FaClipboardCheck, FaChartPie, FaBars, FaTimes, FaChevronLeft, FaChevronRight, FaClipboardList, FaCog, FaMotorcycle, FaHeadset, FaFileInvoiceDollar, FaMoneyBillWave, FaBreadSlice, FaCalculator, FaWallet, FaUsers } from "react-icons/fa";
 import OrdersManager from "../components/OrdersManager";
@@ -46,6 +46,13 @@ export default function Editor() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginInfo, setLoginInfo] = useState<string | null>(null);
+  // Abierto desde el ícono de la pantalla de inicio del iPhone ("Abrir como app web").
+  const isStandaloneApp = typeof window !== "undefined" && ((navigator as Navigator & { standalone?: boolean }).standalone === true
+    || window.matchMedia?.('(display-mode: standalone)').matches);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const { adminPermissions, hasSecondaryProfile, activeProfile, profileNames, switchProfile } = useCart();
@@ -83,6 +90,16 @@ export default function Editor() {
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, [mobileMenuOpen]);
+
+  // Al volver de Google por redirección: si Firebase no pudo completar el login, antes no se
+  // veía nada (quedaba el login otra vez). Mostramos el código para poder diagnosticarlo.
+  useEffect(() => {
+    getRedirectResult(auth).catch((error) => {
+      const code = (error as { code?: string })?.code || "desconocido";
+      console.error("Error al volver de Google:", error);
+      setMessage(`Google no pudo completar el inicio de sesión (${code}). Probá entrar con email.`);
+    });
+  }, []);
 
   useEffect(() => {
     let roleUnsub: (() => void) | null = null;
@@ -155,25 +172,56 @@ export default function Editor() {
   }, [currentUser]);
 
   const handleLogin = async () => {
-    // Abierto desde la pantalla de inicio del iPhone ("Abrir como app web"): la redirección
-    // a Google sale de la app y el resultado nunca vuelve, así que usamos ventana emergente.
-    const isStandalone = (navigator as any).standalone === true
-      || window.matchMedia?.('(display-mode: standalone)').matches;
-    if (isStandalone) {
-      try {
-        await signInWithPopup(auth, googleProvider);
-        return;
-      } catch (error: any) {
-        if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') return;
-        console.warn("Login con ventana emergente falló, probando redirección:", error);
-      }
-    }
+    // Siempre por redirección (authDomain propio, ver firebaseConfig). Con ventana emergente,
+    // en la app web del iPhone Google se abre en un Safari aparte que no puede devolverle la
+    // sesión a la app y la ventana queda colgada. Para ese caso está el login con email.
     try {
-      // Using signInWithRedirect to bypass Cross-Origin-Opener-Policy (COOP) blocks
       await signInWithRedirect(auth, googleProvider);
     } catch (error) {
       console.error("Error login:", error);
       setMessage("Error al iniciar sesión con Google");
+    }
+  };
+
+  // Email + contraseña: no abre ventanas ni sale de la página, funciona igual en la app web
+  // del iPhone. Una cuenta creada con Google no tiene contraseña: se crea con el mail de
+  // "crear o recuperar contraseña" y desde ahí sirven los dos métodos para el mismo usuario.
+  const handleEmailLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setMessage(null); setLoginInfo(null);
+    setLoginBusy(true);
+    try {
+      await signInWithEmailAndPassword(auth, loginEmail.trim(), loginPassword);
+    } catch (error) {
+      const code = (error as { code?: string })?.code || "";
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found' || code === 'auth/invalid-email') {
+        setMessage("Email o contraseña incorrectos. Si siempre entraste con Google, tocá \"Crear o recuperar contraseña\".");
+      } else if (code === 'auth/too-many-requests') {
+        setMessage("Demasiados intentos. Esperá unos minutos y probá de nuevo.");
+      } else if (code === 'auth/network-request-failed') {
+        setMessage("Sin conexión. Revisá internet y probá de nuevo.");
+      } else {
+        console.error("Error login email:", error);
+        setMessage("No se pudo iniciar sesión.");
+      }
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setMessage(null); setLoginInfo(null);
+    const email = loginEmail.trim();
+    if (!email) { setMessage("Escribí tu email arriba y volvé a tocar \"Crear o recuperar contraseña\"."); return; }
+    setLoginBusy(true);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setLoginInfo(`Te mandamos un mail a ${email} para crear tu contraseña. Revisá también spam.`);
+    } catch (error) {
+      console.error("Error reset password:", error);
+      setMessage((error as { code?: string })?.code === 'auth/invalid-email' ? "Ese email no es válido." : "No se pudo enviar el mail. Probá de nuevo.");
+    } finally {
+      setLoginBusy(false);
     }
   };
 
@@ -272,7 +320,52 @@ export default function Editor() {
             Entrar con Google
           </button>
 
-          {message && <div className="editor-msg" style={{ marginTop: '20px', color: 'red' }}>{message}</div>}
+          {isStandaloneApp && (
+            <p style={{ marginTop: '12px', fontSize: '0.85rem', color: '#92400e', background: '#fef3c7', padding: '8px 10px', borderRadius: '8px', textAlign: 'left' }}>
+              En la app del iPhone, Google puede no volver a la app. Si te pasa, entrá con email y contraseña.
+            </p>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '22px 0 16px', color: '#999', fontSize: '0.85rem' }}>
+            <span style={{ flex: 1, height: '1px', background: '#e5e7eb' }} />
+            o con email
+            <span style={{ flex: 1, height: '1px', background: '#e5e7eb' }} />
+          </div>
+
+          <form onSubmit={handleEmailLogin} style={{ display: 'flex', flexDirection: 'column', gap: '10px', textAlign: 'left' }}>
+            <input
+              type="email"
+              autoComplete="username"
+              placeholder="Email"
+              value={loginEmail}
+              onChange={e => setLoginEmail(e.target.value)}
+              required
+              style={{ padding: '11px 12px', fontSize: '1rem', border: '1px solid #dadce0', borderRadius: '8px' }}
+            />
+            <input
+              type="password"
+              autoComplete="current-password"
+              placeholder="Contraseña"
+              value={loginPassword}
+              onChange={e => setLoginPassword(e.target.value)}
+              required
+              style={{ padding: '11px 12px', fontSize: '1rem', border: '1px solid #dadce0', borderRadius: '8px' }}
+            />
+            <button type="submit" className="btn-primary" disabled={loginBusy} style={{ width: '100%', padding: '12px', fontSize: '1rem' }}>
+              {loginBusy ? 'Entrando...' : 'Entrar con email'}
+            </button>
+            <button
+              type="button"
+              onClick={handlePasswordReset}
+              disabled={loginBusy}
+              style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '0.9rem', cursor: 'pointer', padding: '4px 0', textAlign: 'center' }}
+            >
+              Crear o recuperar contraseña
+            </button>
+          </form>
+
+          {loginInfo && <div className="editor-msg" style={{ marginTop: '16px', color: '#15803d' }}>{loginInfo}</div>}
+          {message && <div className="editor-msg" style={{ marginTop: '16px', color: 'red' }}>{message}</div>}
         </div>
       ) : (
         <div className="editor-layout">
