@@ -82,8 +82,9 @@ export const generateOrderMessageShort = (order: any): string => {
     return message;
 };
 
-/** Link de WhatsApp al chat del cliente con el mensaje ya escrito (solo falta tocar "enviar"). */
+/** Link de WhatsApp al chat del cliente con el mensaje ya escrito (solo falta tocar "enviar").
+ *  Se usa api.whatsapp.com y no wa.me: la redirección de wa.me rompe los emojis (llegan como "�"). */
 export const buildWhatsAppSendLink = (order: any, message: string): string => {
     const digits = String(order?.cliente?.telefono || '').replace(/\D/g, '');
-    return `https://wa.me/+549${digits}?text=${encodeURIComponent(message)}`;
+    return `https://api.whatsapp.com/send?phone=549${digits}&text=${encodeURIComponent(message)}`;
 };
