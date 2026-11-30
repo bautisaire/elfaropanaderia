@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
-import { auth, googleProvider } from '../firebase/firebaseConfig';
+import React, { useEffect, useState } from 'react';
+import { auth } from '../firebase/firebaseConfig';
 import {
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     sendPasswordResetEmail,
-    signInWithPopup,
 } from 'firebase/auth';
+import { authErrorCode, checkGoogleRedirectReturn, signInWithGoogle } from '../utils/googleSignIn';
 import { FcGoogle } from 'react-icons/fc';
 import '../pages/MyAccount.css';
 
@@ -74,12 +74,27 @@ export default function AuthForm({ onSuccess }: AuthFormProps) {
         }
     };
 
+    // Vuelta de Google por redirección (celular): completar o mostrar por qué falló.
+    useEffect(() => {
+        let alive = true;
+        checkGoogleRedirectReturn().then(({ credential, errorMessage }) => {
+            if (!alive) return;
+            if (errorMessage) setError(errorMessage);
+            else if (credential && onSuccess) onSuccess();
+        });
+        return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const handleGoogle = async () => {
+        setError(''); setMsg('');
         try {
-            await signInWithPopup(auth, googleProvider);
-            if (onSuccess) onSuccess();
-        } catch (err: any) {
-            setError('Error al conectar con Google.');
+            // En celular sale de la página hacia Google y vuelve (ver utils/googleSignIn).
+            const credential = await signInWithGoogle();
+            if (credential && onSuccess) onSuccess();
+        } catch (err) {
+            console.error('Error login Google:', err);
+            setError(`Error al conectar con Google (${authErrorCode(err)}).`);
         }
     };
 
