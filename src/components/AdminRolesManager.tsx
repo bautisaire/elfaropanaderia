@@ -12,6 +12,7 @@ interface AdminRole {
   orders_can_modify: boolean;
   orders_can_change_payment: boolean;
   orders_can_assign_deliveries: boolean;
+  orders_can_set_location?: boolean;
   orders_can_edit_prices: boolean;
   pos_sales: boolean;
   store_editor: boolean;
@@ -38,6 +39,7 @@ const PERMISSIONS_MAP = [
   { key: 'orders_can_modify', label: '↳ Permitir modificar pedidos' },
   { key: 'orders_can_change_payment', label: '↳ Permitir cambiar método de pago' },
   { key: 'orders_can_assign_deliveries', label: '↳ Permitir asignar deliveries a riders' },
+  { key: 'orders_can_set_location', label: '↳ Permitir mandar ubicación al rider (puntero GPS y link de Maps)' },
   { key: 'orders_can_edit_prices', label: '↳ Permitir editar precios de productos (POS y Pedidos)' },
   { key: 'pos_sales', label: 'Ventas POS (Punto de Venta Local)' },
   { key: 'notes', label: 'Notas y Apuntes' },
@@ -99,6 +101,7 @@ export default function AdminRolesManager() {
         orders_can_modify: false,
         orders_can_change_payment: false,
         orders_can_assign_deliveries: false,
+        orders_can_set_location: false,
         orders_can_edit_prices: false,
         pos_sales: false,
         notes: false,

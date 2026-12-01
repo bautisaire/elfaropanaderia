@@ -29,15 +29,31 @@ const CHAT_ID = process.env.CHAT_ID;
 // Chats de repartidores (deben estar también en CHAT_ID). No reciben los pedidos de retiro en el local.
 const RIDER_CHAT_ID = process.env.RIDER_CHAT_ID || "";
 
+/** Escapa los caracteres especiales del Markdown (legacy) de Telegram para que un nombre no rompa el mensaje. */
+const escapeTelegramMarkdown = (text) => String(text ?? "").replace(/([_*`[])/g, "\\$1");
+
+/**
+ * Avisa por Telegram de un pedido nuevo.
+ * - `isPickup`: no se avisa a los repartidores (RIDER_CHAT_ID).
+ * - `onlyRiders`: solo se avisa a los repartidores (ej. delivery cargado desde el POS,
+ *   donde el admin ya sabe del pedido porque lo cargó él).
+ */
 const sendTelegramNotification = async (orderData) => {
     if (!BOT_TOKEN || !CHAT_ID) return;
     const isPickup = orderData.isPickup === true;
-    const adminMessage = `Tienes un nuevo pedido N° ${orderData.id || '?'} de *${orderData.cliente?.nombre || ''}*${isPickup ? ' (🏪 retiro en el local)' : ''}. Visitar https://www.elfaropanificacion.com/editor/rider`;
+    const onlyRiders = orderData.onlyRiders === true;
+    const nombre = escapeTelegramMarkdown(orderData.cliente?.nombre || '');
+    const origen = orderData.fromPos ? ' (🛵 envío cargado en el local)' : (isPickup ? ' (🏪 retiro en el local)' : '');
+    const direccion = orderData.fromPos && orderData.cliente?.direccion
+        ? `\n📍 ${escapeTelegramMarkdown(orderData.cliente.direccion)}`
+        : '';
+    const adminMessage = `Tienes un nuevo pedido N° ${orderData.id || '?'} de *${nombre}*${origen}.${direccion}\nVisitar https://www.elfaropanificacion.com/editor/rider`;
 
     const url = `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`;
     const riderIds = new Set(RIDER_CHAT_ID.split(",").map((id) => id.trim()).filter(Boolean));
     const chatIds = CHAT_ID.split(",").map((id) => id.trim()).filter(Boolean)
-        .filter((id) => !(isPickup && riderIds.has(id)));
+        .filter((id) => !(isPickup && riderIds.has(id)))
+        .filter((id) => !onlyRiders || riderIds.has(id));
 
     const promises = chatIds.map(async (id) => {
         try {
@@ -750,8 +766,20 @@ exports.autoAssignRiderOnOrderCreate = onDocumentCreated("orders/{orderId}", asy
     if (!snap) return;
 
     const order = snap.data();
-    if (order.assignedRider) return;
     if (orderIsPickup(order)) return;
+
+    // Los delivery del POS se guardan directo en Firestore (no pasan por processOrder),
+    // así que el aviso de Telegram a los repartidores sale desde acá.
+    if (order.source === "pos_delivery" && !order.isTestOrder) {
+        await sendTelegramNotification({
+            id: order.id || event.params.orderId,
+            cliente: { nombre: order.cliente?.nombre || "Cliente", direccion: order.cliente?.direccion || "" },
+            fromPos: true,
+            onlyRiders: true,
+        }).catch(e => console.error("Error sending Telegram (POS delivery):", e));
+    }
+
+    if (order.assignedRider) return;
 
     const ridersSnap = await db.collection("admin_roles")
         .where("is_rider", "==", true)

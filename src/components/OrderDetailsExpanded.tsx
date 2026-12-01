@@ -203,7 +203,7 @@ export default function OrderDetailsExpanded({ order, onClose, onEdit, onSourceC
                                             </button>
                                         )}
                                     </div>
-                                    {(isSuperAdmin || adminPermissions?.orders_can_assign_deliveries) && (
+                                    {(isSuperAdmin || adminPermissions?.orders_can_assign_deliveries || adminPermissions?.orders_can_set_location) && (
                                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                                             <button
                                                 onClick={(e) => {
