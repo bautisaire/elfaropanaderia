@@ -9,7 +9,6 @@ import TicketOnlyModal from "../components/TicketOnlyModal";
 import {
   mapFirestoreProduct,
   applyDerivedStockToCatalog,
-  applyComboLinksToCatalog,
   getCartItemMaxQuantity,
   getAvailableStock,
   resolveCartItemBaseAndVariant,
@@ -54,7 +53,7 @@ export interface Product {
   isCombo?: boolean;
   comboItemsCount?: number;
   comboAllowMultiple?: boolean;
-  comboOptions?: { name: string; image?: string; disabled?: boolean; linkedProductId?: string; linkedVariant?: string; linkedComboOption?: string }[];
+  comboOptions?: { name: string; image?: string; disabled?: boolean }[];
   selectedComboItems?: { name: string; quantity: number }[];
   createdAt?: string;
   isRaffleTicket?: boolean;
@@ -228,7 +227,6 @@ export const CartProvider = ({ children }: Props) => {
         });
 
         applyDerivedStockToCatalog(catalog);
-        applyComboLinksToCatalog(catalog);
         productsCatalogRef.current = catalog;
 
         Object.values(catalog).forEach((p) => {

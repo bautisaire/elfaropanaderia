@@ -1,11 +1,9 @@
-import React, { useEffect, useMemo, useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import ProductSearch from './ProductSearch';
 import { db, storage } from "../firebase/firebaseConfig";
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot, serverTimestamp } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { syncChildProducts } from "../utils/stockUtils";
-import { mapFirestoreProduct, applyDerivedStockToCatalog, getComboOptionLinkedStock } from "../utils/cartStock";
-import type { Product as CatalogProduct } from "../context/CartContext";
 import { normalizeForSearch } from "../utils/textSearch";
 import * as costing from "../utils/costing";
 import type { CostingRecipe } from "../utils/costing";
@@ -65,7 +63,7 @@ export interface FirestoreProduct {
     isCombo?: boolean;
     comboItemsCount?: number;
     comboAllowMultiple?: boolean;
-    comboOptions?: { name: string; image?: string; disabled?: boolean; linkedProductId?: string; linkedVariant?: string; linkedComboOption?: string }[];
+    comboOptions?: { name: string; image?: string; disabled?: boolean }[];
     isQuickStock?: boolean;
 }
 
@@ -112,13 +110,6 @@ const COMBO_TABS_PER_SIDE = 6;
 
 export default function ProductManager({ onGoToRecipe, editModeProductId, onCloseEditMode, stockOnly = false }: { onGoToRecipe?: (id: string) => void, editModeProductId?: string, onCloseEditMode?: () => void, stockOnly?: boolean }) {
     const [products, setProducts] = useState<FirestoreProduct[]>([]);
-    // Catálogo con stock derivado resuelto, para saber la disponibilidad real de los productos vinculados a un combo.
-    const stockCatalog = useMemo(() => {
-        const c: Record<string, CatalogProduct> = {};
-        products.forEach(p => { if (p.id) c[p.id] = mapFirestoreProduct(p.id, p as unknown as Record<string, unknown>); });
-        applyDerivedStockToCatalog(c);
-        return c;
-    }, [products]);
     const [rawMaterials, setRawMaterials] = useState<any[]>([]);
     const [globalCifUnitCost, setGlobalCifUnitCost] = useState(0);
     const [categories, setCategories] = useState<string[]>([]);
@@ -479,29 +470,7 @@ export default function ProductManager({ onGoToRecipe, editModeProductId, onClos
         }));
     };
 
-    // `target` es una variante del producto vinculado, o (si ese producto es un combo) el nombre de una de sus opciones.
-    const setComboOptionLink = (idx: number, productId: string, target?: string, targetIsComboOption = false) => {
-        setFormData(prev => {
-            const newOptions = [...(prev.comboOptions || [])];
-            const updated = { ...newOptions[idx] };
-            // Firestore no acepta undefined: se borran las claves en vez de asignarlas vacías.
-            delete updated.linkedProductId;
-            delete updated.linkedVariant;
-            delete updated.linkedComboOption;
-            if (productId) {
-                updated.linkedProductId = productId;
-                if (target) {
-                    if (targetIsComboOption) updated.linkedComboOption = target;
-                    else updated.linkedVariant = target;
-                }
-            }
-            newOptions[idx] = updated;
-            return { ...prev, comboOptions: newOptions };
-        });
-    };
-
-    // El vínculo solo apaga la opción cuando el producto/variante vinculado queda sin stock;
-    // este interruptor es propio del combo y no toca el stock del producto vinculado.
+    // Las opciones de combo se habilitan/deshabilitan solo a mano: no dependen del stock de ningún producto.
     const toggleComboOptionDisabled = (idx: number) => {
         const target = formData.comboOptions?.[idx];
         if (!target) return;
@@ -598,6 +567,16 @@ export default function ProductManager({ onGoToRecipe, editModeProductId, onClos
             // El precio con descuento se guarda redondeado a pesos enteros (ej. 3800,16 → 3800):
             // se ajusta el % de descuento para que el precio final dé exactamente ese entero.
             const toSave = { ...formData };
+            // Las opciones de combo son siempre manuales: se limpian vínculos de stock viejos que hayan quedado guardados.
+            if (toSave.comboOptions) {
+                toSave.comboOptions = toSave.comboOptions.map(o => {
+                    const clean: Record<string, unknown> = { ...o };
+                    delete clean.linkedProductId;
+                    delete clean.linkedVariant;
+                    delete clean.linkedComboOption;
+                    return clean as typeof o;
+                });
+            }
             const precioNum = parseFloat(String(formData.precio));
             const discountNum = parseFloat(String(formData.discount)) || 0;
             if (precioNum > 0 && discountNum > 0) {
@@ -780,18 +759,14 @@ export default function ProductManager({ onGoToRecipe, editModeProductId, onClos
                             <div key={side} className={`pm-tab-rail ${side}`}>
                                 {tabs.map((opt, i) => {
                                     const idx = start + i;
-                                    const linkedStock = getComboOptionLinkedStock(opt, stockCatalog);
-                                    const linkedOff = linkedStock !== null && linkedStock <= 0;
-                                    const off = linkedOff || !!opt.disabled;
+                                    const off = !!opt.disabled;
                                     return (
                                         <button
                                             key={idx}
                                             type="button"
                                             className={`pm-tab ${side} ${off ? 'off' : ''}`}
                                             onClick={() => toggleComboOptionDisabled(idx)}
-                                            title={linkedOff
-                                                ? `${opt.name || 'Opción'}: desactivada porque el producto/opción vinculado está sin stock (tocá para cambiar el interruptor manual)`
-                                                : `${opt.name || 'Opción'}: ${off ? 'sin stock, tocá para habilitar' : 'con stock, tocá para deshabilitar'}`}
+                                            title={`${opt.name || 'Opción'}: ${off ? 'sin stock, tocá para habilitar' : 'con stock, tocá para deshabilitar'}`}
                                         >
                                             {opt.image
                                                 ? <img src={opt.image} alt={opt.name || `Opción ${idx + 1}`} draggable={false} />
@@ -1331,17 +1306,13 @@ export default function ProductManager({ onGoToRecipe, editModeProductId, onClos
 
                                                                 {/* Las primeras opciones se manejan con las tiras de los costados; solo las que no entran en tiras conservan el botón acá. */}
                                                                 {idx >= COMBO_TABS_PER_SIDE * 2 && (() => {
-                                                                    const linkedStock = getComboOptionLinkedStock(opt, stockCatalog);
-                                                                    const linkedOff = linkedStock !== null && linkedStock <= 0;
-                                                                    const off = linkedOff || !!opt.disabled;
+                                                                    const off = !!opt.disabled;
                                                                     return (
                                                                         <button
                                                                             type="button"
                                                                             className="btn-icon-secondary"
                                                                             onClick={() => toggleComboOptionDisabled(idx)}
-                                                                            title={linkedOff
-                                                                                ? "Desactivada porque el producto/variante vinculado está sin stock"
-                                                                                : (opt.disabled ? "Habilitar opción" : "Deshabilitar opción (Sin stock)")}
+                                                                            title={off ? "Habilitar opción" : "Deshabilitar opción (Sin stock)"}
                                                                             style={{ color: off ? '#ef4444' : '#10b981', border: '1px solid #ddd', padding: '5px', borderRadius: '4px', cursor: 'pointer' }}
                                                                         >
                                                                             {off
@@ -1354,47 +1325,6 @@ export default function ProductManager({ onGoToRecipe, editModeProductId, onClos
                                                                 <button type="button" className="btn-icon-danger" onClick={() => removeComboOption(idx)} title="Eliminar opción">
                                                                     <FaTrash />
                                                                 </button>
-                                                            </div>
-                                                            <div style={{ width: '100%', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.8rem', color: '#64748b' }}>
-                                                                <span>Vincular stock con:</span>
-                                                                <select
-                                                                    value={opt.linkedProductId || ''}
-                                                                    onChange={(e) => setComboOptionLink(idx, e.target.value)}
-                                                                    style={{ flex: '1 1 160px', minWidth: 0 }}
-                                                                >
-                                                                    <option value="">Sin vincular (manual)</option>
-                                                                    {products.filter(p => p.id && p.id !== formData.id).sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => (
-                                                                        <option key={p.id} value={p.id}>{p.nombre}</option>
-                                                                    ))}
-                                                                </select>
-                                                                {opt.linkedProductId && (products.find(p => p.id === opt.linkedProductId)?.comboOptions?.length || 0) > 0 && (
-                                                                    <select
-                                                                        value={opt.linkedComboOption || ''}
-                                                                        onChange={(e) => setComboOptionLink(idx, opt.linkedProductId || '', e.target.value, true)}
-                                                                        style={{ flex: '1 1 140px', minWidth: 0 }}
-                                                                        title="Si elegís una opción, solo importa si esa opción está habilitada, no el stock general del producto"
-                                                                    >
-                                                                        <option value="">Stock general del producto</option>
-                                                                        {products.find(p => p.id === opt.linkedProductId)?.comboOptions?.map(o => (
-                                                                            <option key={o.name} value={o.name}>Opción: {o.name}</option>
-                                                                        ))}
-                                                                    </select>
-                                                                )}
-                                                                {opt.linkedProductId && (products.find(p => p.id === opt.linkedProductId)?.comboOptions?.length || 0) === 0 && (products.find(p => p.id === opt.linkedProductId)?.variants?.length || 0) > 0 && (
-                                                                    <select
-                                                                        value={opt.linkedVariant || ''}
-                                                                        onChange={(e) => setComboOptionLink(idx, opt.linkedProductId || '', e.target.value)}
-                                                                        style={{ flex: '1 1 140px', minWidth: 0 }}
-                                                                    >
-                                                                        <option value="">Cualquier variante</option>
-                                                                        {products.find(p => p.id === opt.linkedProductId)?.variants?.map(v => (
-                                                                            <option key={v.name} value={v.name}>{v.name}</option>
-                                                                        ))}
-                                                                    </select>
-                                                                )}
-                                                                {opt.linkedProductId && getComboOptionLinkedStock(opt, stockCatalog) === null && (
-                                                                    <span style={{ color: '#b45309', fontWeight: 600 }}>⚠ Vínculo roto (producto o variante no existe): se usa el interruptor manual</span>
-                                                                )}
                                                             </div>
                                                         </div>
                                                     ))}
