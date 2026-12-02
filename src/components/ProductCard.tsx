@@ -195,7 +195,11 @@ export default function ProductCard({ product, onOpenDetails }: Props) {
       ? liveProduct.variants.every((v) => !variantHasStock(v))
       : maxStock <= 0;
 
-  const displayStock = maxStock;
+  // Con variantes seleccionables, mostrar el stock de la variante elegida (tag activo),
+  // no la suma de todas: maxStock sigue siendo el total para habilitar el botón "+".
+  const displayStock = hasSelectableVariants && selectedVariant
+    ? getStockForProduct(liveProduct.id, selectedVariant)
+    : maxStock;
 
   return (
     <div className={`product-card ${isOutOfStock ? "out-of-stock" : ""}`}>
