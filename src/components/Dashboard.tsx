@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { db } from "../firebase/firebaseConfig";
 import { collection, doc, onSnapshot, collectionGroup } from "firebase/firestore";
 import "react-datepicker/dist/react-datepicker.css";
@@ -18,6 +19,87 @@ import { exportRecordsToExcel } from "../utils/excelExport";
 import { getUnitCostAt } from "../utils/historicPrice";
 
 registerLocale('es', es);
+
+// Ícono "i" con burbuja de desglose. La burbuja se dibuja en un portal con position: fixed
+// para que no quede tapada por las tarjetas vecinas (el :hover de .stat-card aplica un
+// transform que crea un stacking context) ni se corte contra el borde de la pantalla.
+const BUBBLE_GAP = 12;
+const VIEWPORT_MARGIN = 8;
+
+const InfoBubbleTrigger = ({ color, title, open, onHoverChange, onToggle, children }: {
+    color: string;
+    title: string;
+    open: boolean;
+    onHoverChange: (hovering: boolean) => void;
+    onToggle: () => void;
+    children: ReactNode;
+}) => {
+    const anchorRef = useRef<HTMLDivElement>(null);
+    const bubbleRef = useRef<HTMLDivElement>(null);
+    const [pos, setPos] = useState<{ top: number; left: number; arrowLeft: number; above: boolean } | null>(null);
+
+    useLayoutEffect(() => {
+        if (!open) { setPos(null); return; }
+        const update = () => {
+            const anchor = anchorRef.current;
+            const bubble = bubbleRef.current;
+            if (!anchor || !bubble) return;
+            const a = anchor.getBoundingClientRect();
+            const w = bubble.offsetWidth;
+            const h = bubble.offsetHeight;
+            const vw = document.documentElement.clientWidth;
+            const vh = window.innerHeight;
+            const center = a.left + a.width / 2;
+            const left = Math.min(Math.max(center - w / 2, VIEWPORT_MARGIN), vw - w - VIEWPORT_MARGIN);
+            let top = a.bottom + BUBBLE_GAP;
+            let above = false;
+            if (top + h > vh - VIEWPORT_MARGIN && a.top - BUBBLE_GAP - h >= VIEWPORT_MARGIN) {
+                top = a.top - BUBBLE_GAP - h;
+                above = true;
+            }
+            const arrowLeft = Math.min(Math.max(center - left, 14), w - 14);
+            setPos({ top, left, arrowLeft, above });
+        };
+        update();
+        window.addEventListener('scroll', update, true);
+        window.addEventListener('resize', update);
+        return () => {
+            window.removeEventListener('scroll', update, true);
+            window.removeEventListener('resize', update);
+        };
+    }, [open]);
+
+    return (
+        <div
+            ref={anchorRef}
+            className="bubble-trigger-container"
+            style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer', padding: '4px' }}
+            onMouseEnter={() => onHoverChange(true)}
+            onMouseLeave={() => onHoverChange(false)}
+            onClick={(e) => {
+                e.stopPropagation();
+                onToggle();
+            }}
+        >
+            <FaInfoCircle color={color} size={18} title={title} />
+            {open && createPortal(
+                <div
+                    ref={bubbleRef}
+                    className="income-breakdown-bubble floating"
+                    style={{ top: pos?.top ?? 0, left: pos?.left ?? 0, visibility: pos ? 'visible' : 'hidden' }}
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <div
+                        className={`bubble-pointer${pos?.above ? ' below' : ''}`}
+                        style={{ left: pos?.arrowLeft ?? '50%' }}
+                    />
+                    {children}
+                </div>,
+                document.body
+            )}
+        </div>
+    );
+};
 
 // Misma lógica que functions/index.js (orderIsPickup) y OrdersManager.tsx, para que el
 // desglose delivery/retiro del dashboard coincida con el resto del panel de admin.
@@ -1380,24 +1462,13 @@ export default function Dashboard() {
                     <div className="stat-info">
                         <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             Ingresos brutos ({getTimeframeLabel()})
-                            <div
-                                className="bubble-trigger-container"
-                                style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer', padding: '4px' }}
-                                onMouseEnter={() => setActiveHover('total')}
-                                onMouseLeave={() => setActiveHover(null)}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (activeClick === 'total') setActiveClick(null);
-                                    else setActiveClick('total');
-                                }}
+                            <InfoBubbleTrigger
+                                color="#10b981"
+                                title="Ver desglose de medios de pago"
+                                open={activeHover === 'total' || activeClick === 'total'}
+                                onHoverChange={(h) => setActiveHover(h ? 'total' : null)}
+                                onToggle={() => setActiveClick(activeClick === 'total' ? null : 'total')}
                             >
-                                <FaInfoCircle color="#10b981" size={18} title="Ver desglose de medios de pago" />
-                                {/* Info Bubble for Total */}
-                                {(activeHover === 'total' || activeClick === 'total') && (
-                                    <div className="income-breakdown-bubble" onClick={(e) => e.stopPropagation()}>
-                                        {/* Bubble pointer */}
-                                        <div className="bubble-pointer" />
-
                                         <h4 style={{ margin: '0 0 4px 0', color: '#374151', fontSize: '0.85rem', textAlign: 'center', fontWeight: 600 }}>Medios de Pago</h4>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ecfdf5', padding: '6px 10px', borderRadius: '6px' }}>
                                             <span style={{ color: '#047857', fontWeight: 500 }}>Efectivo:</span>
@@ -1415,9 +1486,7 @@ export default function Dashboard() {
                                             <span style={{ color: '#6d28d9', fontWeight: 500 }}>QR:</span>
                                             <strong style={{ color: '#4c1d95', fontSize: '1rem' }}>{renderAmount(stats.totalQr)}</strong>
                                         </div>
-                                    </div>
-                                )}
-                            </div>
+                            </InfoBubbleTrigger>
                         </h3>
                         <p>{renderAmount(stats.plata)}</p>
                         <span className="stat-sub">{stats.totalOrders} pedidos</span>
@@ -1495,22 +1564,13 @@ export default function Dashboard() {
                     <div className="stat-info">
                         <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             Despensa
-                            <div
-                                className="bubble-trigger-container"
-                                style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer', padding: '4px' }}
-                                onMouseEnter={() => setActiveHover('despensa')}
-                                onMouseLeave={() => setActiveHover(null)}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (activeClick === 'despensa') setActiveClick(null);
-                                    else setActiveClick('despensa');
-                                }}
+                            <InfoBubbleTrigger
+                                color="#8b5cf6"
+                                title="Ver desglose de medios de pago"
+                                open={activeHover === 'despensa' || activeClick === 'despensa'}
+                                onHoverChange={(h) => setActiveHover(h ? 'despensa' : null)}
+                                onToggle={() => setActiveClick(activeClick === 'despensa' ? null : 'despensa')}
                             >
-                                <FaInfoCircle color="#8b5cf6" size={18} title="Ver desglose de medios de pago" />
-                                {(activeHover === 'despensa' || activeClick === 'despensa') && (
-                                    <div className="income-breakdown-bubble" onClick={(e) => e.stopPropagation()}>
-                                        <div className="bubble-pointer" />
-
                                         <h4 style={{ margin: '0 0 4px 0', color: '#374151', fontSize: '0.85rem', textAlign: 'center', fontWeight: 600 }}>Medios de Pago</h4>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ecfdf5', padding: '6px 10px', borderRadius: '6px' }}>
                                             <span style={{ color: '#047857', fontWeight: 500 }}>Efectivo:</span>
@@ -1528,9 +1588,7 @@ export default function Dashboard() {
                                             <span style={{ color: '#6d28d9', fontWeight: 500 }}>QR:</span>
                                             <strong style={{ color: '#4c1d95', fontSize: '1rem' }}>{renderAmount(stats.despensaQr)}</strong>
                                         </div>
-                                    </div>
-                                )}
-                            </div>
+                            </InfoBubbleTrigger>
                         </h3>
                         <p>{renderAmount(stats.despensa)}</p>
                         <span className="stat-sub">{stats.despensaCount} tickets</span>
@@ -1543,22 +1601,13 @@ export default function Dashboard() {
                     <div className="stat-info">
                         <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             Público
-                            <div
-                                className="bubble-trigger-container"
-                                style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer', padding: '4px' }}
-                                onMouseEnter={() => setActiveHover('publico')}
-                                onMouseLeave={() => setActiveHover(null)}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (activeClick === 'publico') setActiveClick(null);
-                                    else setActiveClick('publico');
-                                }}
+                            <InfoBubbleTrigger
+                                color="#10b981"
+                                title="Ver desglose de medios de pago"
+                                open={activeHover === 'publico' || activeClick === 'publico'}
+                                onHoverChange={(h) => setActiveHover(h ? 'publico' : null)}
+                                onToggle={() => setActiveClick(activeClick === 'publico' ? null : 'publico')}
                             >
-                                <FaInfoCircle color="#10b981" size={18} title="Ver desglose de medios de pago" />
-                                {(activeHover === 'publico' || activeClick === 'publico') && (
-                                    <div className="income-breakdown-bubble" onClick={(e) => e.stopPropagation()}>
-                                        <div className="bubble-pointer" />
-
                                         <h4 style={{ margin: '0 0 4px 0', color: '#374151', fontSize: '0.85rem', textAlign: 'center', fontWeight: 600 }}>Medios de Pago</h4>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ecfdf5', padding: '6px 10px', borderRadius: '6px' }}>
                                             <span style={{ color: '#047857', fontWeight: 500 }}>Efectivo:</span>
@@ -1576,9 +1625,7 @@ export default function Dashboard() {
                                             <span style={{ color: '#6d28d9', fontWeight: 500 }}>QR:</span>
                                             <strong style={{ color: '#4c1d95', fontSize: '1rem' }}>{renderAmount(stats.publicoQr)}</strong>
                                         </div>
-                                    </div>
-                                )}
-                            </div>
+                            </InfoBubbleTrigger>
                         </h3>
                         <p>{renderAmount(stats.publico)}</p>
                         <span className="stat-sub">{stats.publicoCount} tickets</span>
@@ -1591,22 +1638,13 @@ export default function Dashboard() {
                     <div className="stat-info">
                         <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             Delivery
-                            <div
-                                className="bubble-trigger-container"
-                                style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer', padding: '4px' }}
-                                onMouseEnter={() => setActiveHover('delivery')}
-                                onMouseLeave={() => setActiveHover(null)}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (activeClick === 'delivery') setActiveClick(null);
-                                    else setActiveClick('delivery');
-                                }}
+                            <InfoBubbleTrigger
+                                color="#3b82f6"
+                                title="Ver desglose de medios de pago"
+                                open={activeHover === 'delivery' || activeClick === 'delivery'}
+                                onHoverChange={(h) => setActiveHover(h ? 'delivery' : null)}
+                                onToggle={() => setActiveClick(activeClick === 'delivery' ? null : 'delivery')}
                             >
-                                <FaInfoCircle color="#3b82f6" size={18} title="Ver desglose de medios de pago" />
-                                {(activeHover === 'delivery' || activeClick === 'delivery') && (
-                                    <div className="income-breakdown-bubble" onClick={(e) => e.stopPropagation()}>
-                                        <div className="bubble-pointer" />
-
                                         <h4 style={{ margin: '0 0 4px 0', color: '#374151', fontSize: '0.85rem', textAlign: 'center', fontWeight: 600 }}>Medios de Pago</h4>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ecfdf5', padding: '6px 10px', borderRadius: '6px' }}>
                                             <span style={{ color: '#047857', fontWeight: 500 }}>Efectivo:</span>
@@ -1628,9 +1666,7 @@ export default function Dashboard() {
                                             <span style={{ color: '#b45309', fontWeight: 500 }}>Recolección delivery:</span>
                                             <strong style={{ color: '#78350f', fontSize: '1rem' }}>{renderAmount(stats.deliveryShippingTotal)}</strong>
                                         </div>
-                                    </div>
-                                )}
-                            </div>
+                            </InfoBubbleTrigger>
                         </h3>
                         <p>{renderAmount(stats.delivery)}</p>
                         <span className="stat-sub">{stats.deliveryHomeCount} delivery, {stats.deliveryPickupCount} takeaway</span>
@@ -1693,21 +1729,13 @@ export default function Dashboard() {
                     <div className="stat-info">
                         <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             Visitas Web ({getTimeframeLabel()})
-                            <div
-                                className="bubble-trigger-container"
-                                style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer', padding: '4px' }}
-                                onMouseEnter={() => setActiveHover('visits')}
-                                onMouseLeave={() => setActiveHover(null)}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (activeClick === 'visits') setActiveClick(null);
-                                    else setActiveClick('visits');
-                                }}
+                            <InfoBubbleTrigger
+                                color="#10b981"
+                                title="Ver orígenes de las visitas"
+                                open={activeHover === 'visits' || activeClick === 'visits'}
+                                onHoverChange={(h) => setActiveHover(h ? 'visits' : null)}
+                                onToggle={() => setActiveClick(activeClick === 'visits' ? null : 'visits')}
                             >
-                                <FaInfoCircle color="#10b981" size={18} title="Ver orígenes de las visitas" />
-                                {(activeHover === 'visits' || activeClick === 'visits') && (
-                                    <div className="income-breakdown-bubble" onClick={(e) => e.stopPropagation()}>
-                                        <div className="bubble-pointer" />
                                         <h4 style={{ margin: '0 0 4px 0', color: '#374151', fontSize: '0.85rem', textAlign: 'center', fontWeight: 600 }}>Orígenes</h4>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                             {Object.entries(visitsInTimeframe.bySource)
@@ -1722,9 +1750,7 @@ export default function Dashboard() {
                                                 <span style={{ fontSize: '0.8rem', color: '#6b7280', textAlign: 'center' }}>No hay datos</span>
                                             )}
                                         </div>
-                                    </div>
-                                )}
-                            </div>
+                            </InfoBubbleTrigger>
                         </h3>
                         <p>{visitsInTimeframe.count.toLocaleString('es-AR')}</p>
                         <span className="stat-sub" style={{ color: '#10b981', fontWeight: 'bold' }}>
