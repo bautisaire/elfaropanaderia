@@ -102,6 +102,12 @@
     border-bottom: none;
 }
 
+/* Línea en foco: la que corrigen las teclas + y − del teclado numérico. */
+.caja-venta-row.focused {
+    background: #fffbeb;
+    box-shadow: inset 4px 0 0 #f59e0b;
+}
+
 .caja-venta-row-actions {
     display: flex;
     gap: 4px;
@@ -467,6 +473,13 @@
 .caja-venta-payment-row.active .caja-venta-payment-toggle {
     background: #065f46;
     color: #fff;
+}
+
+.caja-venta-payment-hint {
+    font-size: 0.72rem;
+    font-weight: 700;
+    opacity: 0.75;
+    margin-left: -4px;
 }
 
 .caja-venta-payment-input {

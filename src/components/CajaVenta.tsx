@@ -98,6 +98,9 @@ type PaymentMethod = 'Efectivo' | 'Débito' | 'Transferencia' | 'QR';
 
 const PAYMENT_METHODS_ORDER: PaymentMethod[] = ['Efectivo', 'Débito', 'Transferencia', 'QR'];
 
+// Recargo que se suma solo al cobrar únicamente con Débito.
+const DEBIT_SURCHARGE_PERCENT = 5;
+
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 // Montos con puntos de miles en pantalla ("1.200"); el estado guarda el número crudo ("1200" / "1200.5").
@@ -120,12 +123,20 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
     const [products, setProducts] = useState<Product[]>([]);
     const [cart, setCart] = useState<CartRow[]>([]);
     useEffect(() => { onCartCountChange?.(cart.length); }, [cart.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Última línea sumada al ticket: las teclas + y − (numpad) le suman o restan 1.
+    const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
+    const focusedRowRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => {
+        focusedRowRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [focusedRowKey, cart.length]);
     const [enabledMethods, setEnabledMethods] = useState<Record<PaymentMethod, boolean>>({ Efectivo: true, 'Débito': false, Transferencia: false, QR: false });
     const [paymentAmounts, setPaymentAmounts] = useState<Record<PaymentMethod, string>>({ Efectivo: '', 'Débito': '', Transferencia: '', QR: '' });
     const [combinePayments, setCombinePayments] = useState(false);
     const paymentInputRefs = useRef<Record<PaymentMethod, HTMLInputElement | null>>({ Efectivo: null, 'Débito': null, Transferencia: null, QR: null });
     const [discountPercentInput, setDiscountPercentInput] = useState('');
     const [surchargePercentInput, setSurchargePercentInput] = useState('');
+    // true mientras el % Recargo incluye el 5% automático de Débito (para poder sacarlo después).
+    const debitAutoSurchargeRef = useRef(false);
     const [totalInput, setTotalInput] = useState('');
     const [processing, setProcessing] = useState(false);
     const [lastSale, setLastSale] = useState<{ time: Date; itemCount: number; amount: number } | null>(null);
@@ -398,6 +409,7 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
     const addRowToCart = (product: Product, variant: string | undefined, qty: number) => {
         const precioUnitario = getEffectivePrice(product, variant);
         const key = `${product.id}-${variant || 'base'}`;
+        setFocusedRowKey(key);
 
         setCart(prev => {
             const existing = prev.find(r => r.key === key);
@@ -513,6 +525,37 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
 
     const removeRow = (key: string) => {
         setCart(prev => prev.filter(r => r.key !== key));
+        setFocusedRowKey(prev => (prev === key ? null : prev));
+    };
+
+    // Teclas + y − sobre la línea en foco. Respeta el mismo tope de stock que el resto de la caja;
+    // si la cantidad llega a 0 se quita la línea. Las líneas por peso se corrigen editándolas.
+    const stepFocusedRow = (delta: 1 | -1) => {
+        if (!focusedRowKey) return;
+        const row = cart.find(r => r.key === focusedRowKey);
+        if (!row) {
+            setFocusedRowKey(null);
+            return;
+        }
+        if (row.unitType === 'weight') return;
+
+        if (delta < 0) {
+            if (row.quantity - 1 <= 0) {
+                removeRow(row.key);
+                return;
+            }
+            setCart(prev => prev.map(r => r.key === row.key ? { ...r, quantity: r.quantity - 1 } : r));
+            return;
+        }
+
+        const product = products.find(p => p.id === row.productId);
+        if (!product) return;
+        const maxStock = getMaxStock(product, row.variant);
+        if (row.quantity + 1 > maxStock) {
+            handleStockError(product, row.variant, `No hay suficiente stock. Solicitado: ${row.quantity + 1}, Disponible: ${maxStock}.`, (row.quantity + 1) - maxStock, 1);
+            return;
+        }
+        setCart(prev => prev.map(r => r.key === row.key ? { ...r, quantity: r.quantity + 1 } : r));
     };
 
     const openEditRowModal = (row: CartRow) => {
@@ -643,11 +686,14 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
     };
 
     const handleSurchargePercentChange = (value: string) => {
+        // Si el cajero toca el recargo a mano, el valor pasa a ser suyo: ya no se saca solo el 5% de débito.
+        debitAutoSurchargeRef.current = false;
         setSurchargePercentInput(value);
         recalcTotalFromPercents(discountPercentInput, value);
     };
 
     const handleTotalInputChange = (value: string) => {
+        debitAutoSurchargeRef.current = false;
         setTotalInput(value);
         const newTotal = parseFloat(value) || 0;
         if (subtotal <= 0) {
@@ -700,6 +746,29 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [combinePayments]);
+
+    // Recargo automático por Débito: +5% cuando Débito queda como único medio de pago, y se saca
+    // cuando deja de serlo (se cambió a otro medio, se destildó o se combinó con otro). Se suma o
+    // resta sobre el % Recargo que ya hubiera, así no pisa un recargo manual. Con pagos combinados
+    // no se aplica solo: el recargo sobre la parte con débito se carga a mano.
+    const isDebitOnly = enabledMethods['Débito'] && PAYMENT_METHODS_ORDER.every(m => m === 'Débito' || !enabledMethods[m]);
+    useEffect(() => {
+        const current = parseFloat(surchargePercentInput) || 0;
+        let next: number;
+        if (isDebitOnly && !debitAutoSurchargeRef.current) {
+            debitAutoSurchargeRef.current = true;
+            next = round2(current + DEBIT_SURCHARGE_PERCENT);
+        } else if (!isDebitOnly && debitAutoSurchargeRef.current) {
+            debitAutoSurchargeRef.current = false;
+            next = round2(Math.max(0, current - DEBIT_SURCHARGE_PERCENT));
+        } else {
+            return;
+        }
+        const nextValue = next > 0 ? String(next) : '';
+        setSurchargePercentInput(nextValue);
+        recalcTotalFromPercents(discountPercentInput, nextValue);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isDebitOnly]);
 
     const togglePaymentMethod = (method: PaymentMethod) => {
         setEnabledMethods(prev => {
@@ -1129,6 +1198,8 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
 
             setLastSale({ time: new Date(), itemCount: cart.length, amount: total });
             setCart([]);
+            setFocusedRowKey(null);
+            debitAutoSurchargeRef.current = false;
             setDiscountPercentInput('');
             setSurchargePercentInput('');
             setTotalInput('');
@@ -1229,6 +1300,10 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
             } else if (e.key === ' ') {
                 e.preventDefault();
                 setIsAddModalOpen(true);
+            } else if ((e.code === 'NumpadSubtract' || e.code === 'NumpadAdd' || e.key === '-' || e.key === '+') && !e.ctrlKey && !e.metaKey && !e.altKey && tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+                // + y − corrigen la cantidad de la última línea sumada (ej. 13 facturas → 12).
+                e.preventDefault();
+                stepFocusedRow(e.code === 'NumpadAdd' || e.key === '+' ? 1 : -1);
             } else if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && (isPaymentInput && cart.length === 0 ? true : tag !== 'input' && tag !== 'textarea' && tag !== 'select')) {
                 const slot = frequentSlots[e.key === "0" ? 9 : Number(e.key) - 1];
                 if (slot) {
@@ -1241,7 +1316,7 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isAddModalOpen, quantityModalOpen, weightModalOpen, isStockModalOpen, modalConfig.isOpen, editRowKey, envioModalOpen, envioClientName, cart, enabledMethods, paymentAmounts, total, processing, active, frequentSlots, products]);
+    }, [isAddModalOpen, quantityModalOpen, weightModalOpen, isStockModalOpen, modalConfig.isOpen, editRowKey, envioModalOpen, envioClientName, cart, enabledMethods, paymentAmounts, total, processing, active, frequentSlots, products, focusedRowKey]);
 
     return (
         <div className="caja-venta-container">
@@ -1260,7 +1335,12 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
                                 <div className="caja-venta-empty">Lista vacía. Usá "Agregar Producto" para comenzar la venta.</div>
                             ) : (
                                 cart.map(row => (
-                                    <div className="caja-venta-row" key={row.key}>
+                                    <div
+                                        className={`caja-venta-row ${row.key === focusedRowKey ? 'focused' : ''}`}
+                                        key={row.key}
+                                        ref={row.key === focusedRowKey ? focusedRowRef : undefined}
+                                        title={row.key === focusedRowKey ? 'Teclas + y − del teclado numérico: sumar o restar 1' : undefined}
+                                    >
                                         <span>{row.unitType === 'weight' ? `${Math.round(row.quantity * 1000)}g` : row.quantity}</span>
                                         <span>
                                             {row.nombre}{row.variant ? ` (${row.variant})` : ''}
@@ -1396,6 +1476,7 @@ export default function CajaVenta({ onSaleComplete, active = true, onCartCountCh
                                     {pm === 'Transferencia' && <FaExchangeAlt />}
                                     {pm === 'QR' && <FaQrcode />}
                                     {pm}
+                                    {pm === 'Débito' && <span className="caja-venta-payment-hint">+{DEBIT_SURCHARGE_PERCENT}%</span>}
                                 </button>
                                 {enabledMethods[pm] && (
                                     <input
